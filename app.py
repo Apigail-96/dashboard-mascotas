@@ -5,32 +5,51 @@ import pandas as pd
 import numpy as np
 import plotly.express as px
 import plotly.graph_objects as go
+from pathlib import Path
+
 from scipy import stats
 import statsmodels.api as sm
+
 from sklearn.model_selection import train_test_split
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import r2_score, mean_absolute_error, mean_squared_error
-from pathlib import Path
 
-# ==========================================
-# CONFIGURACION GENERAL
-# ==========================================
+
+# ============================================================
+# 1. CONFIGURACIÓN GENERAL
+# ============================================================
 
 st.set_page_config(
-    page_title="Cuidado de mascotas",
+    page_title="Proyecto Integrador - Cuidado de Mascotas",
     page_icon="🐾",
     layout="wide"
 )
 
 st.title("🐾 Análisis de hábitos de cuidado de mascotas")
-st.caption("Proyecto integrador | Análisis y Exploración de Datos")
+st.caption(
+    "Proyecto integrador de análisis y exploración de datos | "
+    "Unidades 1 a 5"
+)
 
 DB_PATH = Path(__file__).parent / "proyecto_mascotas_publico.db"
 
 
+# ============================================================
+# 2. CONEXIÓN CON DUCKDB
+# ============================================================
+
 @st.cache_resource
 def conectar():
-    return duckdb.connect(str(DB_PATH), read_only=True)
+    if not DB_PATH.exists():
+        st.error(
+            f"No se encontró la base de datos: {DB_PATH.name}"
+        )
+        st.stop()
+
+    return duckdb.connect(
+        str(DB_PATH),
+        read_only=True
+    )
 
 
 con = conectar()
@@ -38,11 +57,20 @@ con = conectar()
 
 @st.cache_data
 def cargar_tabla(nombre):
-    tablas = con.execute("SHOW TABLES").df()["name"].tolist()
-    if nombre not in tablas:
-        return pd.DataFrame()
-    return con.execute(f'SELECT * FROM "{nombre}"').df()
+    tablas = con.execute("SHOW TABLES").df()
+    nombres = tablas.iloc[:, 0].tolist()
 
+    if nombre not in nombres:
+        return pd.DataFrame()
+
+    return con.execute(
+        f'SELECT * FROM "{nombre}"'
+    ).df()
+
+
+# ============================================================
+# 3. CARGA DE TABLAS
+# ============================================================
 
 raw = cargar_tabla("datos_raw")
 sucios = cargar_tabla("datos_raw_sucios")
@@ -50,17 +78,67 @@ imputados = cargar_tabla("datos_imputados")
 limpios = cargar_tabla("datos_limpios")
 preparados = cargar_tabla("datos_preparados")
 segmentados = cargar_tabla("datos_segmentados")
+privados_cifrados = cargar_tabla("datos_privados_cifrados")
+
+
+# ============================================================
+# 4. VALIDACIÓN DE DATOS
+# ============================================================
 
 if limpios.empty:
-    st.error("No se encontró la tabla datos_limpios en la base de datos.")
+    st.error(
+        "No se encontró la tabla datos_limpios en la base de datos. "
+        "Verifica que estés utilizando la base pública correcta."
+    )
     st.stop()
 
 
-# ==========================================
-# FILTRO GENERAL
-# ==========================================
+columnas_requeridas = [
+    "tipo_mascota",
+    "visitas_veterinario",
+    "gasto_mensual"
+]
 
-st.sidebar.title("🐾 Navegación")
+for columna in columnas_requeridas:
+    if columna not in limpios.columns:
+        st.error(
+            f"No se encontró la columna necesaria: {columna}"
+        )
+        st.stop()
+
+
+# ============================================================
+# 5. PREPARACIÓN DE LOS DATOS
+# ============================================================
+
+limpios["visitas_veterinario"] = pd.to_numeric(
+    limpios["visitas_veterinario"],
+    errors="coerce"
+)
+
+limpios["gasto_mensual"] = pd.to_numeric(
+    limpios["gasto_mensual"],
+    errors="coerce"
+)
+
+limpios = limpios.dropna(
+    subset=[
+        "tipo_mascota",
+        "visitas_veterinario",
+        "gasto_mensual"
+    ]
+)
+
+if limpios.empty:
+    st.error("No existen registros válidos para realizar el análisis.")
+    st.stop()
+
+
+# ============================================================
+# 6. FILTROS LATERALES
+# ============================================================
+
+st.sidebar.title("🐾 Panel de navegación")
 
 seccion = st.sidebar.radio(
     "Selecciona una sección:",
@@ -75,1112 +153,1172 @@ seccion = st.sidebar.radio(
     ]
 )
 
-tipos = sorted(limpios["tipo_mascota"].dropna().unique().tolist())
+st.sidebar.divider()
 
-tipo_seleccionado = st.sidebar.multiselect(
-    "Filtrar por tipo de mascota:",
-    tipos,
-    default=tipos
+st.sidebar.subheader("Filtros")
+
+tipos_disponibles = sorted(
+    limpios["tipo_mascota"].dropna().unique().tolist()
+)
+
+tipos_seleccionados = st.sidebar.multiselect(
+    "Tipo de mascota:",
+    tipos_disponibles,
+    default=tipos_disponibles
 )
 
 df = limpios[
-    limpios["tipo_mascota"].isin(tipo_seleccionado)
+    limpios["tipo_mascota"].isin(tipos_seleccionados)
 ].copy()
 
-st.sidebar.divider()
-st.sidebar.caption("Datos simulados para fines académicos.")
+if df.empty:
+    st.warning("No hay registros para los filtros seleccionados.")
+    st.stop()
 
 
-# ==========================================
-# INICIO
-# ==========================================
+# ============================================================
+# 7. FUNCIONES AUXILIARES
+# ============================================================
 
-if seccion == "Inicio":
-
-    st.header("Presentación del proyecto")
-
-    st.markdown("""
-    Este proyecto analiza los hábitos de cuidado de mascotas
-    mediante técnicas de análisis y exploración de datos.
-
-    Se estudian principalmente dos variables:
-
-    - **Visitas veterinarias:** cantidad de visitas realizadas al año.
-    - **Gasto mensual:** dinero destinado a alimentación,
-      higiene y cuidados, expresado en pesos mexicanos.
-
-    También se considera el tipo de mascota para explorar
-    diferencias entre grupos y reconocer patrones de cuidado.
-    """)
-
-    c1, c2, c3 = st.columns(3)
-
-    c1.metric("Registros originales", len(raw))
-    c2.metric("Registros limpios", len(limpios))
-    c3.metric("Tipos de mascota", limpios["tipo_mascota"].nunique())
-
-    st.subheader("Vista general de los datos")
-
-    st.caption("""
-    Las siguientes gráficas ofrecen una primera aproximación
-    al comportamiento de las visitas veterinarias y los gastos
-    mensuales de los dueños de mascotas.
-    """)
-
-    a, b = st.columns(2)
-
-    with a:
-        st.markdown("""
-        **Distribución de visitas veterinarias**
-
-        Permite observar cuántas veces al año los dueños llevan
-        a sus mascotas al veterinario y qué frecuencias son
-        más comunes.
-        """)
-
-        fig = px.histogram(
-            limpios,
-            x="visitas_veterinario",
-            color="tipo_mascota",
-            title="Distribución de visitas veterinarias",
-            barmode="overlay"
-        )
-        st.plotly_chart(fig, use_container_width=True)
-
-    with b:
-        st.markdown("""
-        **Gasto mensual por tipo de mascota**
-
-        Compara los gastos destinados al cuidado de gatos,
-        perros y otras mascotas, permitiendo observar
-        diferencias en su distribución.
-        """)
-
-        fig = px.box(
-            limpios,
-            x="tipo_mascota",
-            y="gasto_mensual",
-            color="tipo_mascota",
-            title="Gasto mensual por tipo de mascota"
-        )
-        st.plotly_chart(fig, use_container_width=True)
-
-   
-# ==========================================
-# SECCION: PRIVACIDAD Y CIFRADO
-# ==========================================
-
-with st.expander(
-    "🔐 Privacidad y protección de datos",
-    expanded=False
-):
-
-    st.subheader("Protección de información privada")
-
-    st.write("""
-    Este proyecto incorpora un mecanismo de cifrado
-    para proteger la información personal simulada
-    de los dueños de mascotas.
-
-    Los datos personales no se muestran en texto
-    legible dentro del dashboard.
-    """)
-
-    st.markdown("### ¿Qué información se protege?")
-
-    st.write("""
-    - Nombre del dueño.
-    - Número telefónico.
-    - Correo electrónico.
-    - Dirección.
-    - Nombre de la mascota.
-    """)
-
-    st.markdown("### Método de protección")
-
-    st.write("""
-    Se utiliza el algoritmo Fernet de la biblioteca
-    Cryptography de Python.
-
-    La información se convierte en texto cifrado
-    mediante una clave secreta que se almacena
-    separada de la base de datos pública.
-    """)
-
-    # Consultar tabla cifrada.
-    privados_cifrados = cargar_tabla(
-        "datos_privados_cifrados"
-    )
-
-    if not privados_cifrados.empty:
-
-        st.metric(
-            "Registros con información cifrada",
-            len(privados_cifrados)
-        )
-
-        st.markdown("### Ejemplo de información cifrada")
-
-        st.caption(
-            "Los siguientes valores son textos cifrados, "
-            "no contienen los datos personales en texto legible."
-        )
-
+def mostrar_tabla(datos, mensaje="No hay datos disponibles."):
+    if datos.empty:
+        st.info(mensaje)
+    else:
         st.dataframe(
-            privados_cifrados[
-                ["id_dueno", "datos_cifrados"]
-            ].head(5),
+            datos,
             use_container_width=True,
             hide_index=True
         )
 
-        st.success(
-            "La información privada está almacenada "
-            "en formato cifrado en la base pública."
+
+def descargar_csv(datos, nombre):
+    if not datos.empty:
+        st.download_button(
+            label="📥 Descargar datos CSV",
+            data=datos.to_csv(index=False).encode("utf-8"),
+            file_name=nombre,
+            mime="text/csv"
         )
 
-    else:
 
-        st.warning(
-            "No se encontraron registros cifrados."
-        )
+def formato_dinero(valor):
+    return f"${valor:,.2f}"
 
-    st.info("""
-    Los análisis estadísticos utilizan las variables
-    de cuidado de mascotas, sin necesitar mostrar
-    los datos personales de los propietarios.
-    """)
 
-    # ==========================================
-    # DATOS UTILIZADOS
-    # ==========================================
+# ============================================================
+# 8. INICIO
+# ============================================================
 
-    st.subheader("Datos utilizados")
+if seccion == "Inicio":
 
-    st.caption("""
-    Se muestra una pequeña vista de los registros utilizados
-    en el análisis. Se omite el identificador del dueño
-    para presentar únicamente las variables de estudio.
-    """)
+    st.header("Bienvenido al proyecto")
 
-    datos_visibles = limpios.drop(
-        columns=["id_dueno"],
-        errors="ignore"
+    st.markdown(
+        """
+        Este proyecto analiza los hábitos de cuidado de mascotas
+        mediante un conjunto de datos simulados.
+
+        Se estudian principalmente dos aspectos:
+
+        - La cantidad de visitas al veterinario.
+        - El gasto mensual destinado al cuidado de las mascotas.
+
+        El dashboard integra los procedimientos desarrollados
+        durante las unidades 1 a 5.
+        """
     )
 
-    st.dataframe(
-        datos_visibles.head(10),
+    st.divider()
+
+    st.subheader("Indicadores generales")
+
+    col1, col2, col3, col4 = st.columns(4)
+
+    with col1:
+        st.metric(
+            "Total de registros",
+            len(df)
+        )
+
+    with col2:
+        st.metric(
+            "Promedio de visitas",
+            f"{df['visitas_veterinario'].mean():.2f}"
+        )
+
+    with col3:
+        st.metric(
+            "Gasto mensual promedio",
+            formato_dinero(df["gasto_mensual"].mean())
+        )
+
+    with col4:
+        st.metric(
+            "Tipos de mascotas",
+            df["tipo_mascota"].nunique()
+        )
+
+    st.divider()
+
+    st.subheader("Distribución de visitas al veterinario")
+
+    figura_visitas = px.histogram(
+        df,
+        x="visitas_veterinario",
+        nbins=10,
+        title="Frecuencia de visitas al veterinario",
+        labels={
+            "visitas_veterinario": "Visitas al veterinario",
+            "count": "Cantidad de propietarios"
+        }
+    )
+
+    st.plotly_chart(
+        figura_visitas,
         use_container_width=True
     )
 
+    st.subheader("Gasto mensual por tipo de mascota")
 
-# ==========================================
-# UNIDAD 1: DATOS
-# ==========================================
-
-if seccion == "Unidad 1. Datos":
-
-    st.header("Unidad 1. Obtención y estructura de los datos")
-
-    st.markdown("""
-    En esta unidad se construyó un conjunto de datos
-    simulado sobre los hábitos de cuidado de mascotas.
-    Se identificaron sus variables y se organizó la
-    información para realizar los análisis posteriores.
-    """)
-
-    c1, c2, c3 = st.columns(3)
-
-    c1.metric("Registros", len(raw))
-    c2.metric("Variables", len(raw.columns))
-    c3.metric("Tipos de mascota", raw["tipo_mascota"].nunique())
-
-    st.subheader("Estructura del conjunto de datos")
-
-    st.caption("""
-    Esta tabla describe la estructura del conjunto de datos.
-    Muestra el nombre de cada variable, su tipo de dato
-    y la cantidad de valores diferentes que contiene.
-    """)
-
-    estructura = pd.DataFrame({
-        "Variable": raw.columns,
-        "Tipo de dato": raw.dtypes.astype(str).values,
-        "Valores únicos": [raw[col].nunique() for col in raw.columns]
-    })
-
-    st.dataframe(estructura, use_container_width=True)
-
-    st.subheader("Datos originales")
-
-    st.caption("""
-    Se presentan los registros originales antes de aplicar
-    los procesos de limpieza y preparación. Cada fila
-    representa un dueño de mascota.
-    """)
-
-    st.dataframe(raw, use_container_width=True)
-
-    st.download_button(
-        "Descargar datos originales CSV",
-        raw.to_csv(index=False).encode("utf-8"),
-        "datos_originales.csv",
-        "text/csv"
-    )
-
-
-# ==========================================
-# UNIDAD 2: ANALISIS EXPLORATORIO
-# ==========================================
-
-elif seccion == "Unidad 2. Análisis exploratorio":
-
-    st.header("Unidad 2. Análisis exploratorio de datos")
-
-    st.markdown("""
-    En esta unidad se exploran los datos mediante estadísticas
-    descriptivas y representaciones gráficas.
-
-    El objetivo es conocer cómo se comportan las visitas
-    veterinarias y los gastos mensuales, identificar patrones
-    y observar posibles relaciones entre las variables.
-    """)
-
-    variables = ["visitas_veterinario", "gasto_mensual"]
-
-    estadisticas = df[variables].describe().T
-    estadisticas["mediana"] = df[variables].median()
-    estadisticas["moda"] = [
-        df[col].mode().iloc[0] for col in variables
-    ]
-    estadisticas["rango"] = (
-        df[variables].max() - df[variables].min()
-    )
-
-    st.subheader("Estadísticas descriptivas")
-
-    st.caption("""
-    Las medidas descriptivas resumen el comportamiento de las
-    visitas veterinarias y los gastos mensuales. Permiten conocer
-    sus promedios, valores centrales, dispersión y extremos.
-    """)
-
-    st.dataframe(estadisticas, use_container_width=True)
-
-    a, b = st.columns(2)
-
-    with a:
-
-        st.markdown("**Frecuencia de visitas veterinarias**")
-
-        st.caption("""
-        Este histograma muestra cuántos dueños registran cada
-        cantidad de visitas al veterinario durante el año.
-        Las barras más altas representan las frecuencias
-        que aparecen con mayor frecuencia en los datos.
-        """)
-
-        fig = px.histogram(
-            df,
-            x="visitas_veterinario",
-            color="tipo_mascota",
-            title="Frecuencia de visitas veterinarias",
-            marginal="box"
-        )
-
-        st.plotly_chart(fig, use_container_width=True)
-
-    with b:
-
-        st.markdown("**Distribución del gasto mensual**")
-
-        st.caption("""
-        Este histograma agrupa los gastos mensuales en intervalos.
-        Permite observar en qué cantidades se concentra
-        la mayor parte de los dueños de mascotas.
-        """)
-
-        fig = px.histogram(
-            df,
-            x="gasto_mensual",
-            color="tipo_mascota",
-            title="Distribución del gasto mensual",
-            marginal="box"
-        )
-
-        st.plotly_chart(fig, use_container_width=True)
-
-    st.subheader("Comparación del gasto")
-
-    st.caption("""
-    Este diagrama de caja compara los gastos mensuales de gatos,
-    perros y otras mascotas. La línea central representa
-    la mediana, las cajas muestran la distribución central
-    de los datos y los puntos permiten observar los registros
-    individuales y posibles valores atípicos.
-    """)
-
-    fig = px.box(
+    figura_gastos = px.box(
         df,
         x="tipo_mascota",
         y="gasto_mensual",
         color="tipo_mascota",
-        points="all"
+        title="Distribución del gasto mensual",
+        labels={
+            "tipo_mascota": "Tipo de mascota",
+            "gasto_mensual": "Gasto mensual ($)"
+        }
     )
 
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(
+        figura_gastos,
+        use_container_width=True
+    )
+
+    st.divider()
+
+    st.subheader("Datos utilizados")
+
+    st.write(
+        "Se muestran únicamente las variables necesarias para "
+        "el análisis. El identificador del propietario se omite "
+        "en esta vista."
+    )
+
+    datos_visibles = df.drop(
+        columns=["id_dueno"],
+        errors="ignore"
+    )
+
+    mostrar_tabla(datos_visibles.head(10))
+
+    st.divider()
+
+    # --------------------------------------------------------
+    # PRIVACIDAD Y PROTECCIÓN DE DATOS
+    # --------------------------------------------------------
+
+    st.subheader("🔒 Privacidad y protección de datos")
+
+    st.markdown(
+        """
+        Para este proyecto se creó una tabla independiente
+        denominada `datos_privados_duenos`.
+
+        Esta tabla contiene información personal simulada,
+        como nombres, teléfonos, correos electrónicos,
+        direcciones y nombres de mascotas.
+
+        Para proteger esos campos se preparó una versión
+        pública de la base de datos en la que la información
+        personal se almacena cifrada.
+        """
+    )
+
+    with st.expander("Consultar medidas de privacidad"):
+
+        st.markdown("**Campos protegidos:**")
+
+        st.write("- Nombre del propietario")
+        st.write("- Teléfono")
+        st.write("- Correo electrónico")
+        st.write("- Dirección")
+        st.write("- Nombre de la mascota")
+
+        if not privados_cifrados.empty:
+
+            st.success(
+                "Se encontró la tabla de datos privados cifrados."
+            )
+
+            st.metric(
+                "Registros privados cifrados",
+                len(privados_cifrados)
+            )
+
+            st.info(
+                "Los valores cifrados no se descifran ni se muestran "
+                "en este dashboard. La llave de cifrado se conserva "
+                "fuera de la versión pública del proyecto."
+            )
+
+        else:
+
+            st.warning(
+                "No se encontró la tabla datos_privados_cifrados "
+                "en la base pública."
+            )
+
+        st.markdown(
+            """
+            **Medida aplicada:** los datos personales no se presentan
+            en las tablas ni en las gráficas del dashboard. La versión
+            pública conserva los datos necesarios para el análisis,
+            pero no incluye la tabla original con información personal
+            sin cifrar.
+            """
+        )
+
+
+# ============================================================
+# 9. UNIDAD 1. DATOS
+# ============================================================
+
+elif seccion == "Unidad 1. Datos":
+
+    st.header("Unidad 1. Obtención y estructura de los datos")
+
+    st.markdown(
+        """
+        En esta unidad se trabajó con la obtención y organización
+        de un conjunto de datos simulado sobre el cuidado de mascotas.
+
+        Cada registro representa a un propietario y contiene
+        información sobre el tipo de mascota, las visitas al
+        veterinario y el gasto mensual.
+        """
+    )
+
+    st.subheader("Estructura del conjunto de datos")
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+        st.metric("Cantidad de registros", len(limpios))
+
+    with col2:
+        st.metric("Cantidad de variables", len(limpios.columns))
+
+    st.write("**Columnas disponibles:**")
+
+    estructura = pd.DataFrame({
+        "Variable": limpios.columns,
+        "Tipo de dato": [
+            str(limpios[col].dtype)
+            for col in limpios.columns
+        ]
+    })
+
+    mostrar_tabla(estructura)
+
+    st.subheader("Datos originales")
+
+    if not raw.empty:
+        mostrar_tabla(raw.head(20))
+        descargar_csv(raw, "datos_originales.csv")
+    else:
+        st.warning("No se encontró la tabla datos_raw.")
+
+    st.subheader("Datos limpios")
+
+    mostrar_tabla(limpios.head(20))
+    descargar_csv(limpios, "datos_limpios.csv")
+
+
+# ============================================================
+# 10. UNIDAD 2. ANÁLISIS EXPLORATORIO
+# ============================================================
+
+elif seccion == "Unidad 2. Análisis exploratorio":
+
+    st.header("Unidad 2. Estadística descriptiva y exploratoria")
+
+    st.markdown(
+        """
+        En esta unidad se utilizaron medidas estadísticas
+        y gráficas para conocer el comportamiento de los datos,
+        identificar distribuciones y observar posibles relaciones
+        entre las variables.
+        """
+    )
+
+    st.subheader("Estadística descriptiva")
+
+    estadisticas = df[
+        ["visitas_veterinario", "gasto_mensual"]
+    ].describe().T
+
+    estadisticas = estadisticas.rename(
+        columns={
+            "count": "Cantidad",
+            "mean": "Media",
+            "std": "Desviación estándar",
+            "min": "Mínimo",
+            "25%": "Primer cuartil",
+            "50%": "Mediana",
+            "75%": "Tercer cuartil",
+            "max": "Máximo"
+        }
+    )
+
+    mostrar_tabla(estadisticas.reset_index().rename(
+        columns={"index": "Variable"}
+    ))
+
+    st.divider()
+
+    st.subheader("Histograma de visitas")
+
+    fig1 = px.histogram(
+        df,
+        x="visitas_veterinario",
+        nbins=10,
+        title="Distribución de visitas al veterinario",
+        labels={
+            "visitas_veterinario": "Visitas",
+            "count": "Frecuencia"
+        }
+    )
+
+    st.plotly_chart(fig1, use_container_width=True)
+
+    st.subheader("Histograma de gastos")
+
+    fig2 = px.histogram(
+        df,
+        x="gasto_mensual",
+        nbins=10,
+        title="Distribución del gasto mensual",
+        labels={
+            "gasto_mensual": "Gasto mensual ($)",
+            "count": "Frecuencia"
+        }
+    )
+
+    st.plotly_chart(fig2, use_container_width=True)
+
+    st.subheader("Diagrama de cajas")
+
+    fig3 = px.box(
+        df,
+        x="tipo_mascota",
+        y="gasto_mensual",
+        color="tipo_mascota",
+        title="Comparación de gastos por tipo de mascota"
+    )
+
+    st.plotly_chart(fig3, use_container_width=True)
 
     st.subheader("Matriz de correlación")
 
-    st.caption("""
-    La matriz permite observar la dirección y fuerza de la
-    relación lineal entre las visitas al veterinario y el gasto
-    mensual. Los valores cercanos a 1 indican una relación
-    positiva fuerte; los cercanos a -1, una relación negativa
-    fuerte; y los cercanos a 0, una relación lineal débil.
-    """)
+    correlacion = df[
+        ["visitas_veterinario", "gasto_mensual"]
+    ].corr(method="pearson")
 
-    corr = df[variables].corr()
-
-    fig = px.imshow(
-        corr,
-        text_auto=True,
-        aspect="auto",
-        title="Correlación entre variables"
+    fig4 = px.imshow(
+        correlacion,
+        text_auto=".3f",
+        color_continuous_scale="RdBu_r",
+        title="Correlación entre visitas y gasto mensual"
     )
 
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig4, use_container_width=True)
 
-    valor_corr = corr.iloc[0, 1]
+    r, p = stats.pearsonr(
+        df["visitas_veterinario"],
+        df["gasto_mensual"]
+    )
 
-    if valor_corr > 0:
-        st.info(
-            f"**Interpretación:** se observa una relación positiva "
-            f"entre las variables, con un coeficiente de "
-            f"{valor_corr:.4f}. En general, cuando aumentan las "
-            f"visitas veterinarias, también tiende a aumentar "
-            f"el gasto mensual."
-        )
-    elif valor_corr < 0:
-        st.info(
-            f"**Interpretación:** se observa una relación negativa "
-            f"entre las variables, con un coeficiente de "
-            f"{valor_corr:.4f}. En general, cuando una variable "
-            f"aumenta, la otra tiende a disminuir."
-        )
-    else:
-        st.info(
-            "No se observa una relación lineal entre las variables."
-        )
-
-    st.caption("""
-    Importante: la correlación muestra una asociación entre
-    variables, pero no demuestra que una sea la causa de la otra.
-    """)
+    st.info(
+        f"El coeficiente de correlación de Pearson es {r:.4f} "
+        f"y su valor p es {p:.6f}. "
+        "Una correlación positiva indica que, en estos datos, "
+        "un mayor número de visitas tiende a relacionarse con "
+        "un mayor gasto mensual. Esto no demuestra causalidad."
+    )
 
 
-# ==========================================
-# UNIDAD 3: LIMPIEZA
-# ==========================================
+# ============================================================
+# 11. UNIDAD 3. LIMPIEZA Y PREPARACIÓN
+# ============================================================
 
 elif seccion == "Unidad 3. Limpieza":
 
     st.header("Unidad 3. Limpieza y preparación de datos")
 
-    st.markdown("""
-    En esta unidad se introdujeron valores faltantes y datos
-    atípicos para aplicar procedimientos de limpieza, imputación
-    y tratamiento de valores extremos.
+    st.markdown(
+        """
+        En esta etapa se revisaron los datos faltantes y los
+        valores atípicos. Posteriormente se realizó el tratamiento
+        de los datos y se prepararon las variables para los análisis
+        posteriores.
+        """
+    )
 
-    El objetivo es obtener información más consistente
-    y preparar las variables para los análisis posteriores.
-    """)
+    st.subheader("Datos originales con posibles problemas")
 
     if not sucios.empty:
 
-        st.subheader("Datos con valores faltantes y anomalías")
+        mostrar_tabla(sucios.head(20))
 
-        st.caption("""
-        Se presentan los datos antes de la limpieza. En esta etapa
-        se identifican registros incompletos y posibles valores
-        atípicos que pueden afectar los resultados estadísticos.
-        """)
+        faltantes = sucios.isnull().sum().reset_index()
 
-        st.dataframe(sucios.head(20), use_container_width=True)
+        faltantes.columns = [
+            "Variable",
+            "Valores faltantes"
+        ]
 
-        faltantes = pd.DataFrame({
-            "Variable": sucios.columns,
-            "Valores faltantes": sucios.isna().sum().values
-        })
+        st.subheader("Diagnóstico de valores faltantes")
 
-        st.subheader("Conteo de valores faltantes")
+        mostrar_tabla(faltantes)
 
-        st.caption("""
-        Esta tabla indica cuántos valores vacíos existen en cada
-        variable. Permite identificar dónde es necesario aplicar
-        un procedimiento de imputación.
-        """)
+    else:
 
-        st.dataframe(faltantes, use_container_width=True)
+        st.warning("No se encontró la tabla datos_raw_sucios.")
 
-        fig = px.bar(
-            faltantes,
-            x="Variable",
-            y="Valores faltantes",
-            title="Valores faltantes por variable"
-        )
+    st.divider()
 
-        st.plotly_chart(fig, use_container_width=True)
-
-        st.caption("""
-        Las barras representan la cantidad de datos faltantes
-        en cada variable. Una barra más alta indica que esa
-        columna contiene más información incompleta.
-        """)
+    st.subheader("Datos después de la imputación")
 
     if not imputados.empty:
 
-        st.subheader("Datos después de la imputación")
+        mostrar_tabla(imputados.head(20))
 
-        st.caption("""
-        Se muestran los registros después de completar los valores
-        faltantes mediante el procedimiento de imputación utilizado
-        en el proyecto. Esto permite conservar los registros
-        sin dejar vacíos en las variables tratadas.
-        """)
+        st.write(
+            "La imputación permite sustituir valores faltantes "
+            "mediante un valor estimado, por ejemplo, la media "
+            "o la mediana."
+        )
 
-        st.dataframe(imputados.head(10), use_container_width=True)
+    else:
 
-    st.subheader("Comparación antes y después de la limpieza")
+        st.warning("No se encontró la tabla datos_imputados.")
 
-    st.caption("""
-    Se comparan los promedios de los datos con anomalías y los
-    datos limpios. Esto permite observar cómo cambió el
-    comportamiento de las variables después del tratamiento
-    de los valores faltantes y atípicos.
-    """)
+    st.divider()
+
+    st.subheader("Comparación de medias antes y después de la limpieza")
 
     if not sucios.empty:
 
-        comparacion = pd.DataFrame({
-            "Con datos sucios": [
-                sucios["visitas_veterinario"].mean(),
-                sucios["gasto_mensual"].mean()
-            ],
-            "Datos limpios": [
-                limpios["visitas_veterinario"].mean(),
-                limpios["gasto_mensual"].mean()
-            ]
-        }, index=["Visitas veterinarias", "Gasto mensual"])
+        comparacion = []
 
-        st.dataframe(comparacion, use_container_width=True)
+        for variable in [
+            "visitas_veterinario",
+            "gasto_mensual"
+        ]:
 
-        fig = go.Figure()
+            if variable in sucios.columns and variable in limpios.columns:
 
-        fig.add_trace(go.Bar(
-            name="Datos sucios",
-            x=comparacion.index,
-            y=comparacion["Con datos sucios"]
-        ))
+                media_antes = pd.to_numeric(
+                    sucios[variable],
+                    errors="coerce"
+                ).mean()
 
-        fig.add_trace(go.Bar(
-            name="Datos limpios",
-            x=comparacion.index,
-            y=comparacion["Datos limpios"]
-        ))
+                media_despues = pd.to_numeric(
+                    limpios[variable],
+                    errors="coerce"
+                ).mean()
 
-        fig.update_layout(
-            title="Promedios antes y después de la limpieza",
-            barmode="group"
-        )
+                comparacion.append({
+                    "Variable": variable,
+                    "Media antes": media_antes,
+                    "Media después": media_despues
+                })
 
-        st.plotly_chart(fig, use_container_width=True)
+        if comparacion:
 
-        st.info("""
-        **Interpretación:** las diferencias entre los promedios
-        permiten observar cómo los valores extremos y los datos
-        incompletos pueden modificar las estadísticas del conjunto
-        de datos.
-        """)
+            tabla_comparacion = pd.DataFrame(comparacion)
+
+            mostrar_tabla(tabla_comparacion)
+
+            grafica_comparacion = tabla_comparacion.melt(
+                id_vars="Variable",
+                var_name="Etapa",
+                value_name="Media"
+            )
+
+            fig5 = px.bar(
+                grafica_comparacion,
+                x="Variable",
+                y="Media",
+                color="Etapa",
+                barmode="group",
+                title="Comparación de medias"
+            )
+
+            st.plotly_chart(
+                fig5,
+                use_container_width=True
+            )
+
+    st.divider()
 
     st.subheader("Datos limpios")
 
-    st.caption("""
-    Este conjunto contiene los registros resultantes del proceso
-    de limpieza. Se utiliza como base para realizar los análisis
-    estadísticos y la segmentación posterior.
-    """)
+    mostrar_tabla(limpios.head(20))
 
-    st.dataframe(limpios, use_container_width=True)
+    st.write(
+        f"Total de registros después de la limpieza: **{len(limpios)}**"
+    )
+
+    st.divider()
+
+    st.subheader("Datos preparados y transformados")
 
     if not preparados.empty:
 
-        st.subheader("Datos normalizados y estandarizados")
+        mostrar_tabla(preparados.head(20))
 
-        st.caption("""
-        Se presentan las variables transformadas a diferentes
-        escalas. La normalización ajusta los valores a un intervalo,
-        mientras que la estandarización los transforma considerando
-        la media y la desviación estándar.
+        columnas_transformadas = [
+            col for col in preparados.columns
+            if "minmax" in col.lower()
+            or "zscore" in col.lower()
+            or "normal" in col.lower()
+            or "standard" in col.lower()
+        ]
 
-        Estos procedimientos facilitan la comparación entre
-        variables con distintas magnitudes y ayudan a preparar
-        los datos para algoritmos como K-means.
-        """)
+        if columnas_transformadas:
 
-        st.dataframe(preparados.head(20), use_container_width=True)
+            st.write("**Variables transformadas identificadas:**")
+
+            for columna in columnas_transformadas:
+                st.write(f"- {columna}")
+
+    else:
+
+        st.warning("No se encontró la tabla datos_preparados.")
 
 
-# ==========================================
-# UNIDAD 4: INFERENCIA
-# ==========================================
+# ============================================================
+# 12. UNIDAD 4. INFERENCIA ESTADÍSTICA
+# ============================================================
 
 elif seccion == "Unidad 4. Inferencia":
 
-    st.header("Unidad 4. Inferencia estadística y regresión")
+    st.header("Unidad 4. Análisis inferencial")
 
-    st.markdown("""
-    En esta unidad se aplican métodos estadísticos para estudiar
-    diferencias y relaciones entre las variables.
+    st.markdown(
+        """
+        En esta unidad se aplicaron pruebas estadísticas para
+        estudiar diferencias entre grupos y relaciones entre
+        variables. También se construyó un modelo de regresión
+        para estimar el gasto mensual.
+        """
+    )
 
-    Se comparan los gastos mensuales de perros y gatos,
-    se analiza la relación entre visitas veterinarias y gasto,
-    y se construye un modelo de regresión lineal.
-    """)
+    # --------------------------------------------------------
+    # PRUEBA T: PERROS VS GATOS
+    # --------------------------------------------------------
 
-    perros = limpios[
-        limpios["tipo_mascota"] == "Perro"
-    ]["gasto_mensual"]
+    st.subheader("1. Prueba t para muestras independientes")
 
-    gatos = limpios[
-        limpios["tipo_mascota"] == "Gato"
-    ]["gasto_mensual"]
+    perros = df[
+        df["tipo_mascota"].str.lower() == "perro"
+    ]["gasto_mensual"].dropna()
 
-    if len(perros) > 1 and len(gatos) > 1:
+    gatos = df[
+        df["tipo_mascota"].str.lower() == "gato"
+    ]["gasto_mensual"].dropna()
 
-        levene = stats.levene(perros, gatos, center="median")
-        igual_varianza = levene.pvalue > 0.05
+    if len(perros) >= 2 and len(gatos) >= 2:
 
-        prueba_t = stats.ttest_ind(
+        st.write("Se comparan los gastos mensuales de perros y gatos.")
+
+        estadistico_levene, p_levene = stats.levene(
+            perros,
+            gatos
+        )
+
+        igualdad_varianzas = p_levene >= 0.05
+
+        estadistico_t, p_t = stats.ttest_ind(
             perros,
             gatos,
-            equal_var=igual_varianza
+            equal_var=igualdad_varianzas
         )
 
-        diferencia = perros.mean() - gatos.mean()
+        col1, col2 = st.columns(2)
 
-        n1, n2 = len(perros), len(gatos)
-        var1, var2 = perros.var(ddof=1), gatos.var(ddof=1)
-
-        if igual_varianza:
-
-            var_combinada = (
-                ((n1 - 1) * var1 + (n2 - 1) * var2)
-                / (n1 + n2 - 2)
+        with col1:
+            st.metric(
+                "Gasto promedio en perros",
+                formato_dinero(perros.mean())
             )
 
-            error = np.sqrt(
-                var_combinada * (1/n1 + 1/n2)
+        with col2:
+            st.metric(
+                "Gasto promedio en gatos",
+                formato_dinero(gatos.mean())
             )
-
-            gl = n1 + n2 - 2
-
-        else:
-
-            error = np.sqrt(var1/n1 + var2/n2)
-
-            gl = (
-                (var1/n1 + var2/n2)**2
-                /
-                (
-                    (var1/n1)**2/(n1-1)
-                    + (var2/n2)**2/(n2-1)
-                )
-            )
-
-        critico = stats.t.ppf(0.975, gl)
-        inferior = diferencia - critico * error
-        superior = diferencia + critico * error
-
-        st.subheader("Prueba t para muestras independientes")
-
-        st.caption("""
-        Esta prueba compara el gasto mensual promedio de los dueños
-        de perros y gatos. Su objetivo es determinar si la diferencia
-        observada entre ambos grupos es estadísticamente significativa.
-        """)
-
-        c1, c2, c3 = st.columns(3)
-
-        c1.metric("Promedio perros", f"${perros.mean():,.2f}")
-        c2.metric("Promedio gatos", f"${gatos.mean():,.2f}")
-        c3.metric("Valor p", f"{prueba_t.pvalue:.5f}")
 
         st.write(
-            "**Método utilizado:**",
-            "Student" if igual_varianza else "Welch"
+            f"Prueba de Levene: p = {p_levene:.6f}"
         )
-
-        st.write(f"**Prueba de Levene, valor p:** {levene.pvalue:.5f}")
-        st.write(f"**Diferencia de medias:** ${diferencia:,.2f}")
 
         st.write(
-            f"**Intervalo de confianza del 95 %:** "
-            f"[${inferior:,.2f}, ${superior:,.2f}]"
+            "Varianzas consideradas: "
+            + (
+                "iguales"
+                if igualdad_varianzas
+                else "diferentes (Welch)"
+            )
         )
 
-        if prueba_t.pvalue < 0.05:
+        st.write(
+            f"Estadístico t: {estadistico_t:.4f}"
+        )
+
+        st.write(
+            f"Valor p: {p_t:.6f}"
+        )
+
+        if p_t < 0.05:
 
             st.success(
-                "Se rechaza H0: existe evidencia de una diferencia "
-                "estadísticamente significativa entre los promedios."
+                "Existe una diferencia estadísticamente significativa "
+                "entre los gastos promedio de ambos grupos."
             )
 
         else:
 
             st.info(
-                "No se rechaza H0: no existe evidencia suficiente "
-                "para afirmar que los promedios son diferentes."
+                "No se encontró evidencia estadística suficiente "
+                "para afirmar que los gastos promedio sean diferentes."
             )
-
-        st.caption("""
-        **Interpretación:** un valor p menor a 0.05 proporciona
-        evidencia para rechazar la hipótesis de igualdad de promedios.
-        Si es mayor o igual a 0.05, no existe evidencia suficiente
-        para afirmar que los promedios son diferentes.
-        """)
-
-        fig = px.box(
-            limpios[
-                limpios["tipo_mascota"].isin(["Perro", "Gato"])
-            ],
-            x="tipo_mascota",
-            y="gasto_mensual",
-            color="tipo_mascota",
-            title="Comparación del gasto mensual"
-        )
-
-        st.plotly_chart(fig, use_container_width=True)
-
-        st.caption("""
-        Este diagrama permite comparar visualmente la distribución
-        de los gastos de perros y gatos. Complementa la prueba t
-        al mostrar sus medianas, dispersión y posibles valores
-        atípicos.
-        """)
 
     else:
 
-        st.warning("No hay suficientes registros de perros y gatos.")
+        st.warning(
+            "Se necesitan al menos dos registros de perros "
+            "y dos de gatos para realizar la prueba."
+        )
 
-    st.subheader("Correlación de Pearson")
+    st.divider()
 
-    st.caption("""
-    El coeficiente de Pearson mide la fuerza y dirección de la
-    relación lineal entre las visitas al veterinario y el gasto
-    mensual. Su resultado toma valores entre -1 y 1.
-    """)
+    # --------------------------------------------------------
+    # CORRELACIÓN DE PEARSON
+    # --------------------------------------------------------
 
-    x = limpios["visitas_veterinario"]
-    y = limpios["gasto_mensual"]
+    st.subheader("2. Correlación de Pearson")
 
-    correlacion, p_corr = stats.pearsonr(x, y)
+    r, p = stats.pearsonr(
+        df["visitas_veterinario"],
+        df["gasto_mensual"]
+    )
 
-    c1, c2 = st.columns(2)
+    col1, col2 = st.columns(2)
 
-    c1.metric("Coeficiente de Pearson", f"{correlacion:.4f}")
-    c2.metric("Valor p", f"{p_corr:.5f}")
+    with col1:
+        st.metric(
+            "Coeficiente de Pearson",
+            f"{r:.4f}"
+        )
 
-    fig = px.scatter(
-        limpios,
+    with col2:
+        st.metric(
+            "Valor p",
+            f"{p:.6f}"
+        )
+
+    fig6 = px.scatter(
+        df,
         x="visitas_veterinario",
         y="gasto_mensual",
         color="tipo_mascota",
         trendline="ols",
-        title="Visitas veterinarias y gasto mensual"
+        title="Relación entre visitas y gasto mensual",
+        labels={
+            "visitas_veterinario": "Visitas al veterinario",
+            "gasto_mensual": "Gasto mensual ($)"
+        }
     )
 
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(
+        fig6,
+        use_container_width=True
+    )
 
-    if correlacion > 0:
+    st.divider()
 
-        st.info(
-            f"**Interpretación:** el coeficiente de Pearson es "
-            f"{correlacion:.4f}. Se observa una relación positiva: "
-            f"cuando aumentan las visitas veterinarias, el gasto "
-            f"mensual tiende a aumentar."
+    # --------------------------------------------------------
+    # MODELO DE REGRESIÓN
+    # --------------------------------------------------------
+
+    st.subheader("3. Modelo de regresión lineal")
+
+    st.write(
+        "Se utiliza el número de visitas al veterinario y el "
+        "tipo de mascota para estimar el gasto mensual."
+    )
+
+    datos_modelo = df[
+        [
+            "visitas_veterinario",
+            "tipo_mascota",
+            "gasto_mensual"
+        ]
+    ].dropna().copy()
+
+    if len(datos_modelo) >= 10:
+
+        variables = pd.get_dummies(
+            datos_modelo[
+                [
+                    "visitas_veterinario",
+                    "tipo_mascota"
+                ]
+            ],
+            columns=["tipo_mascota"],
+            drop_first=True,
+            dtype=int
         )
 
-    elif correlacion < 0:
+        objetivo = datos_modelo["gasto_mensual"]
 
-        st.info(
-            f"**Interpretación:** el coeficiente de Pearson es "
-            f"{correlacion:.4f}. Se observa una relación negativa "
-            f"entre las variables."
+        X_train, X_test, y_train, y_test = train_test_split(
+            variables,
+            objetivo,
+            test_size=0.20,
+            random_state=42
+        )
+
+        modelo = LinearRegression()
+
+        modelo.fit(
+            X_train,
+            y_train
+        )
+
+        predicciones = modelo.predict(X_test)
+
+        r2 = r2_score(
+            y_test,
+            predicciones
+        )
+
+        mae = mean_absolute_error(
+            y_test,
+            predicciones
+        )
+
+        rmse = np.sqrt(
+            mean_squared_error(
+                y_test,
+                predicciones
+            )
+        )
+
+        col1, col2, col3 = st.columns(3)
+
+        with col1:
+            st.metric(
+                "R² de prueba",
+                f"{r2:.4f}"
+            )
+
+        with col2:
+            st.metric(
+                "MAE",
+                formato_dinero(mae)
+            )
+
+        with col3:
+            st.metric(
+                "RMSE",
+                formato_dinero(rmse)
+            )
+
+        # Modelo OLS con todos los registros
+        X_ols = sm.add_constant(
+            variables.astype(float)
+        )
+
+        modelo_ols = sm.OLS(
+            objetivo.astype(float),
+            X_ols
+        ).fit()
+
+        st.write(
+            f"R² del modelo OLS: **{modelo_ols.rsquared:.4f}**"
+        )
+
+        with st.expander("Consultar resumen estadístico del modelo"):
+
+            st.text(
+                modelo_ols.summary().as_text()
+            )
+
+        resultados = pd.DataFrame({
+            "Valor real": y_test.values,
+            "Valor estimado": predicciones
+        })
+
+        fig7 = px.scatter(
+            resultados,
+            x="Valor real",
+            y="Valor estimado",
+            title="Valores reales frente a valores estimados"
+        )
+
+        fig7.add_trace(
+            go.Scatter(
+                x=[
+                    resultados["Valor real"].min(),
+                    resultados["Valor real"].max()
+                ],
+                y=[
+                    resultados["Valor real"].min(),
+                    resultados["Valor real"].max()
+                ],
+                mode="lines",
+                name="Referencia ideal"
+            )
+        )
+
+        st.plotly_chart(
+            fig7,
+            use_container_width=True
+        )
+
+        # Gráfica de residuos
+        residuos = (
+            resultados["Valor real"]
+            - resultados["Valor estimado"]
+        )
+
+        figura_residuos = px.scatter(
+            x=resultados["Valor estimado"],
+            y=residuos,
+            labels={
+                "x": "Valores estimados",
+                "y": "Residuos"
+            },
+            title="Gráfica de residuos"
+        )
+
+        figura_residuos.add_hline(y=0)
+
+        st.plotly_chart(
+            figura_residuos,
+            use_container_width=True
+        )
+
+        figura_hist_residuos = px.histogram(
+            x=residuos,
+            nbins=15,
+            title="Distribución de los residuos",
+            labels={"x": "Residuos"}
+        )
+
+        st.plotly_chart(
+            figura_hist_residuos,
+            use_container_width=True
         )
 
     else:
 
-        st.info(
-            "No se observa una relación lineal entre las variables."
+        st.warning(
+            "No hay suficientes registros para entrenar "
+            "el modelo de regresión."
         )
 
-    st.caption("""
-    Importante: la correlación indica una asociación estadística,
-    pero no demuestra que una variable sea la causa de la otra.
-    """)
 
-    st.subheader("Regresión lineal OLS")
-
-    st.caption("""
-    La regresión lineal OLS estudia cómo cambia el gasto mensual
-    en función de las visitas al veterinario. El modelo calcula
-    una línea que representa la relación estimada entre ambas
-    variables y permite realizar predicciones.
-    """)
-
-    X = sm.add_constant(
-        limpios[["visitas_veterinario"]]
-    )
-
-    Y = limpios["gasto_mensual"]
-
-    modelo = sm.OLS(Y, X).fit()
-
-    st.write(
-        f"**Intercepto:** {modelo.params.iloc[0]:.4f}"
-    )
-
-    st.write(
-        f"**Pendiente:** {modelo.params.iloc[1]:.4f}"
-    )
-
-    st.write(f"**R² del modelo OLS:** {modelo.rsquared:.4f}")
-
-    with st.expander("Ver resumen estadístico completo"):
-        st.text(modelo.summary().as_text())
-
-    st.subheader("Evaluación con datos de prueba")
-
-    st.caption("""
-    Se evalúa el desempeño de un modelo utilizando registros
-    que no participaron en su entrenamiento. Las métricas
-    permiten comparar los gastos reales con los estimados.
-    """)
-
-    X_train, X_test, y_train, y_test = train_test_split(
-        limpios[["visitas_veterinario"]],
-        Y,
-        test_size=0.20,
-        random_state=42
-    )
-
-    regresion = LinearRegression()
-    regresion.fit(X_train, y_train)
-
-    pred = regresion.predict(X_test)
-
-    r2 = r2_score(y_test, pred)
-    mae = mean_absolute_error(y_test, pred)
-    rmse = np.sqrt(mean_squared_error(y_test, pred))
-
-    a, b, c = st.columns(3)
-
-    a.metric("R²", f"{r2:.4f}")
-    b.metric("MAE", f"${mae:,.2f}")
-    c.metric("RMSE", f"${rmse:,.2f}")
-
-    st.markdown("""
-    **¿Qué significan estas métricas?**
-
-    - **R²:** indica qué proporción de la variación del gasto
-      puede explicar el modelo.
-    - **MAE:** representa el error absoluto promedio de las
-      predicciones, expresado en pesos.
-    - **RMSE:** mide el error de predicción dando mayor peso
-      a los errores grandes. También se expresa en pesos.
-    """)
-
-    predicciones = pd.DataFrame({
-        "Gasto real": y_test.values,
-        "Gasto predicho": pred,
-        "Residuo": y_test.values - pred
-    })
-
-    st.markdown("**Valores reales frente a valores predichos**")
-
-    st.caption("""
-    Cada punto representa un registro de prueba. Se comparan
-    el gasto real y el gasto estimado por el modelo para observar
-    qué tan cercanas son las predicciones.
-    """)
-
-    fig = px.scatter(
-        predicciones,
-        x="Gasto real",
-        y="Gasto predicho",
-        title="Valores reales frente a predichos"
-    )
-
-    st.plotly_chart(fig, use_container_width=True)
-
-    st.markdown("**Análisis de residuos**")
-
-    st.caption("""
-    Los residuos son las diferencias entre los valores reales
-    y los predichos. Esta gráfica ayuda a identificar patrones
-    en los errores del modelo.
-    """)
-
-    fig = px.scatter(
-        predicciones,
-        x="Gasto predicho",
-        y="Residuo",
-        title="Análisis de residuos"
-    )
-
-    fig.add_hline(y=0, line_dash="dash")
-
-    st.plotly_chart(fig, use_container_width=True)
-
-    st.markdown("**Distribución de los residuos**")
-
-    st.caption("""
-    El histograma muestra cómo se distribuyen los errores
-    de predicción. Permite observar si se concentran alrededor
-    de cero o si existen errores especialmente grandes.
-    """)
-
-    fig = px.histogram(
-        predicciones,
-        x="Residuo",
-        title="Distribución de los residuos"
-    )
-
-    st.plotly_chart(fig, use_container_width=True)
-
-    st.caption(
-        "La correlación y la regresión muestran asociaciones "
-        "estadísticas; no demuestran causalidad."
-    )
-
-
-# ==========================================
-# UNIDAD 5: K-MEANS
-# ==========================================
+# ============================================================
+# 13. UNIDAD 5. K-MEANS
+# ============================================================
 
 elif seccion == "Unidad 5. K-means":
 
-    st.header("Unidad 5. Segmentación mediante K-means")
+    st.header("Unidad 5. Segmentación mediante K-Means")
 
-    st.markdown("""
-    En esta unidad se aplicó el algoritmo K-means para agrupar
-    a los dueños de mascotas según sus visitas veterinarias
-    y gasto mensual.
+    st.markdown(
+        """
+        K-Means es un algoritmo de agrupamiento que permite
+        dividir los registros en grupos de acuerdo con sus
+        características.
 
-    El objetivo es identificar grupos con características
-    y patrones de cuidado similares. La selección del número
-    de grupos se realizó mediante el coeficiente de silueta.
-    """)
+        En este proyecto se utilizaron las visitas al veterinario
+        y el gasto mensual para identificar diferentes patrones
+        de cuidado de mascotas.
+        """
+    )
 
-    if segmentados.empty:
+    st.subheader("1. Evaluación del número de clusters")
 
-        st.warning(
-            "No se encontró datos_segmentados. "
-            "Verifica que la tabla esté en la base de datos."
+    resultados_silhouette = pd.DataFrame({
+        "Número de clusters": [2, 3, 4, 5, 6],
+        "Coeficiente silhouette": [
+            0.6722,
+            0.6426,
+            0.6209,
+            0.5763,
+            0.5970
+        ]
+    })
+
+    mostrar_tabla(resultados_silhouette)
+
+    figura_silhouette = px.line(
+        resultados_silhouette,
+        x="Número de clusters",
+        y="Coeficiente silhouette",
+        markers=True,
+        title="Comparación del coeficiente silhouette"
+    )
+
+    st.plotly_chart(
+        figura_silhouette,
+        use_container_width=True
+    )
+
+    st.info(
+        "En los resultados obtenidos, k = 2 presentó el mayor "
+        "coeficiente silhouette (0.6722), por lo que se seleccionó "
+        "esa cantidad de clusters."
+    )
+
+    st.divider()
+
+    st.subheader("2. Datos segmentados")
+
+    if not segmentados.empty:
+
+        mostrar_tabla(segmentados.head(20))
+
+        descargar_csv(
+            segmentados,
+            "datos_segmentados.csv"
         )
+
+        # Identificar la columna del cluster
+        columna_cluster = next(
+            (
+                col for col in segmentados.columns
+                if "cluster" in col.lower()
+            ),
+            None
+        )
+
+        if columna_cluster is not None:
+
+            datos_cluster = segmentados.copy()
+
+            datos_cluster[columna_cluster] = (
+                datos_cluster[columna_cluster].astype(str)
+            )
+
+            st.subheader("3. Distribución de los clusters")
+
+            conteo_clusters = (
+                datos_cluster[columna_cluster]
+                .value_counts()
+                .reset_index()
+            )
+
+            conteo_clusters.columns = [
+                "Cluster",
+                "Cantidad"
+            ]
+
+            fig8 = px.pie(
+                conteo_clusters,
+                names="Cluster",
+                values="Cantidad",
+                title="Distribución de propietarios por cluster"
+            )
+
+            st.plotly_chart(
+                fig8,
+                use_container_width=True
+            )
+
+            # Gráfica de dispersión
+            if (
+                "visitas_veterinario" in datos_cluster.columns
+                and "gasto_mensual" in datos_cluster.columns
+            ):
+
+                st.subheader("4. Visualización de los segmentos")
+
+                fig9 = px.scatter(
+                    datos_cluster,
+                    x="visitas_veterinario",
+                    y="gasto_mensual",
+                    color=columna_cluster,
+                    title="Segmentación de propietarios",
+                    labels={
+                        "visitas_veterinario": "Visitas al veterinario",
+                        "gasto_mensual": "Gasto mensual ($)"
+                    }
+                )
+
+                st.plotly_chart(
+                    fig9,
+                    use_container_width=True
+                )
+
+        st.divider()
+
+        st.subheader("5. Perfil de los segmentos")
+
+        if not segmentados.empty:
+
+            columna_cluster = next(
+                (
+                    col for col in segmentados.columns
+                    if "cluster" in col.lower()
+                ),
+                None
+            )
+
+            if columna_cluster is not None:
+
+                columnas_numericas = [
+                    col for col in [
+                        "visitas_veterinario",
+                        "gasto_mensual"
+                    ]
+                    if col in segmentados.columns
+                ]
+
+                if columnas_numericas:
+
+                    perfil = segmentados.groupby(
+                        columna_cluster
+                    )[columnas_numericas].agg(
+                        ["count", "mean", "median"]
+                    )
+
+                    mostrar_tabla(
+                        perfil.reset_index()
+                    )
+
+            else:
+
+                st.info(
+                    "No se identificó una columna de cluster "
+                    "en la tabla segmentada."
+                )
 
     else:
 
-        st.subheader("Selección del número de grupos")
-
-        st.caption("""
-        Se utiliza el coeficiente de silueta para comparar
-        diferentes cantidades de grupos. Este indicador evalúa
-        qué tan bien se encuentra cada registro dentro de su
-        propio grupo en comparación con los demás.
-
-        Un valor más alto indica una mejor separación
-        y agrupación de los registros.
-        """)
-
-        k_values = pd.DataFrame({
-            "k": [2, 3, 4, 5, 6],
-            "silueta": [0.6722, 0.6426, 0.6209, 0.5763, 0.5970]
-        })
-
-        fig = px.line(
-            k_values,
-            x="k",
-            y="silueta",
-            markers=True,
-            title="Coeficiente de silueta por número de grupos"
+        st.warning(
+            "No se encontró la tabla datos_segmentados. "
+            "Verifica que esté incluida en la base de datos pública."
         )
 
-        st.plotly_chart(fig, use_container_width=True)
+    st.divider()
 
-        st.info(
-            "El número óptimo de grupos obtenido fue k = 2, "
-            "con un coeficiente de silueta de 0.6722."
-        )
+    st.subheader("Interpretación de los segmentos")
 
-        st.subheader("Distribución de los segmentos")
+    st.markdown(
+        """
+        **Cluster 0: Cuidado intensivo**
 
-        st.caption("""
-        Esta gráfica circular muestra la cantidad y proporción
-        de dueños asignados a cada cluster. Permite observar
-        el tamaño de los segmentos identificados por K-means.
-        """)
+        Este grupo presenta un promedio más alto de visitas al
+        veterinario y un gasto mensual mayor. Representa a los
+        propietarios que destinan más recursos al cuidado de
+        sus mascotas.
 
-        cluster_col = (
-            "cluster"
-            if "cluster" in segmentados.columns
-            else "Cluster"
-        )
+        **Cluster 1: Cuidado moderado**
 
-        if cluster_col in segmentados.columns:
-
-            conteo = (
-                segmentados[cluster_col]
-                .value_counts()
-                .sort_index()
-                .reset_index()
-            )
-
-            conteo.columns = ["Cluster", "Cantidad"]
-
-            fig = px.pie(
-                conteo,
-                names="Cluster",
-                values="Cantidad",
-                title="Proporción de registros por segmento"
-            )
-
-            st.plotly_chart(fig, use_container_width=True)
-
-            st.subheader("Visualización de los grupos")
-
-            st.caption("""
-            Cada punto representa un dueño de mascota. Su posición
-            depende de las visitas veterinarias y el gasto mensual,
-            mientras que el color identifica el grupo al que pertenece.
-
-            Los puntos cercanos tienen características más parecidas
-            en las variables utilizadas para la segmentación.
-            """)
-
-            fig = px.scatter(
-                segmentados,
-                x="visitas_veterinario",
-                y="gasto_mensual",
-                color=cluster_col,
-                hover_data=["tipo_mascota"],
-                title="Segmentación de dueños de mascotas"
-            )
-
-            st.plotly_chart(fig, use_container_width=True)
-
-            perfil = (
-                segmentados.groupby(cluster_col)
-                .agg(
-                    cantidad=("id_dueno", "count"),
-                    visitas_promedio=("visitas_veterinario", "mean"),
-                    gasto_promedio=("gasto_mensual", "mean")
-                )
-                .reset_index()
-            )
-
-            st.subheader("Perfil de los segmentos")
-
-            st.caption("""
-            Esta tabla resume las características de cada grupo
-            mediante la cantidad de registros, el promedio de visitas
-            y el gasto mensual promedio. Estos valores permiten
-            interpretar y describir los segmentos obtenidos.
-            """)
-
-            st.dataframe(perfil, use_container_width=True)
-
-            st.markdown("""
-            **Interpretación de los resultados:**
-
-            - **Cluster 0: Cuidado intensivo.** Grupo con mayor
-              frecuencia de visitas veterinarias y mayor gasto mensual.
-            - **Cluster 1: Cuidado moderado.** Grupo con menor
-              frecuencia de visitas y menor gasto mensual.
-
-            Los nombres describen los patrones observados en los
-            datos y no representan una clasificación médica.
-            """)
-
-        st.subheader("Registros segmentados")
-
-        st.caption("""
-        Se muestran los registros individuales junto con el cluster
-        asignado por el algoritmo K-means. Esto permite consultar
-        cómo quedaron clasificados los dueños de mascotas.
-        """)
-
-        st.dataframe(segmentados, use_container_width=True)
-
-        st.download_button(
-            "Descargar datos segmentados CSV",
-            segmentados.to_csv(index=False).encode("utf-8"),
-            "datos_segmentados.csv",
-            "text/csv"
-        )
+        Este grupo concentra la mayor cantidad de propietarios.
+        Presenta menos visitas al veterinario y un gasto mensual
+        promedio menor en comparación con el primer grupo.
+        """
+    )
 
 
-# ==========================================
-# CONCLUSIONES
-# ==========================================
+# ============================================================
+# 14. CONCLUSIONES
+# ============================================================
 
 elif seccion == "Conclusiones":
 
-    st.header("Conclusiones generales")
+    st.header("Conclusiones del proyecto")
 
-    st.markdown("""
-    El proyecto permitió aplicar distintas técnicas de análisis
-    y exploración de datos a un conjunto de información sobre
-    hábitos de cuidado de mascotas.
+    st.markdown(
+        """
+        El desarrollo de este proyecto permitió integrar diferentes
+        técnicas de análisis de datos para estudiar los hábitos de
+        cuidado de mascotas.
 
-    **Unidad 1.** Se construyó y organizó el conjunto de datos,
-    identificando las variables necesarias para el estudio.
+        Durante la primera unidad se organizó el conjunto de datos
+        simulado y se identificaron sus variables principales.
 
-    **Unidad 2.** Se exploraron las distribuciones y estadísticas
-    descriptivas para comprender el comportamiento de los datos.
+        En la segunda unidad se aplicaron medidas estadísticas
+        y visualizaciones para conocer la distribución de las
+        visitas al veterinario y los gastos mensuales.
 
-    **Unidad 3.** Se aplicaron procedimientos de limpieza,
-    imputación y tratamiento de valores atípicos para preparar
-    la información.
+        En la tercera unidad se trabajó con la limpieza de datos,
+        el tratamiento de valores faltantes, la revisión de valores
+        atípicos y la transformación de variables.
 
-    **Unidad 4.** Se realizaron pruebas de inferencia,
-    correlación y regresión para estudiar diferencias y
-    relaciones entre las variables.
+        En la cuarta unidad se realizaron pruebas estadísticas,
+        análisis de correlación y un modelo de regresión para
+        estudiar la relación entre las visitas y el gasto mensual.
 
-    **Unidad 5.** Se utilizó K-means para identificar dos
-    segmentos con patrones distintos de cuidado: intensivo
-    y moderado.
+        Finalmente, en la quinta unidad se utilizó K-Means para
+        identificar dos grupos de propietarios con diferentes
+        patrones de cuidado.
 
-    En conjunto, las técnicas permitieron transformar los
-    registros en información útil para interpretar los hábitos
-    de cuidado y apoyar la toma de decisiones.
-    """)
+        Los resultados permiten observar que los hábitos de cuidado
+        pueden variar entre propietarios. También se integró una
+        medida de protección para evitar que la información personal
+        simulada se muestre directamente en la versión pública
+        del dashboard.
 
-    st.subheader("Recomendaciones")
+        Es importante señalar que los datos utilizados son simulados.
+        Por ello, los resultados sirven para demostrar los métodos
+        aplicados, pero no representan necesariamente el comportamiento
+        de todos los propietarios de mascotas.
+        """
+    )
 
-    st.markdown("""
-    - Promover revisiones veterinarias preventivas.
-    - Fomentar la planeación del gasto destinado a las mascotas.
-    - Identificar las necesidades de cada segmento de dueños.
-    - Utilizar los resultados como apoyo para organizar
-      servicios y campañas de cuidado.
-    """)
+    st.divider()
 
+    st.subheader("Resumen del proyecto")
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        st.metric(
+            "Registros analizados",
+            len(limpios)
+        )
+
+    with col2:
+        st.metric(
+            "Unidades integradas",
+            "5"
+        )
+
+    with col3:
+        st.metric(
+            "Método de segmentación",
+            "K-Means"
+        )
+
+
+# ============================================================
+# 15. PIE DE PÁGINA
+# ============================================================
 
 st.divider()
 
 st.caption(
-    "Proyecto académico | Análisis y Exploración de Datos | "
-    "Datos simulados"
+    "Proyecto Integrador | Análisis y Exploración de Datos | "
+    "Instituto Tecnológico de Cuautla | 2026"
 )
