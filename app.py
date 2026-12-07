@@ -165,58 +165,91 @@ if seccion == "Inicio":
         )
         st.plotly_chart(fig, use_container_width=True)
 
-    # ==========================================
-    # PRIVACIDAD Y PROTECCION DE DATOS
-    # ==========================================
+   
+# ==========================================
+# SECCION: PRIVACIDAD Y CIFRADO
+# ==========================================
 
-    st.markdown("---")
-    st.subheader("🔒 Privacidad y protección de datos")
+with st.expander(
+    "🔐 Privacidad y protección de datos",
+    expanded=False
+):
 
-    st.markdown("""
-    Este proyecto incorpora medidas para proteger la información
-    personal de los propietarios y sus mascotas.
+    st.subheader("Protección de información privada")
 
-    Para demostrar estas medidas, se creó una tabla independiente
-    llamada `datos_privados_duenos`, relacionada mediante
-    el identificador `id_dueno`.
+    st.write("""
+    Este proyecto incorpora un mecanismo de cifrado
+    para proteger la información personal simulada
+    de los dueños de mascotas.
 
-    Esta tabla contiene información ficticia como nombres,
-    teléfonos, correos electrónicos y direcciones.
+    Los datos personales no se muestran en texto
+    legible dentro del dashboard.
     """)
 
-    with st.expander("Consultar medidas de privacidad"):
+    st.markdown("### ¿Qué información se protege?")
 
-        st.write("Información protegida:")
+    st.write("""
+    - Nombre del dueño.
+    - Número telefónico.
+    - Correo electrónico.
+    - Dirección.
+    - Nombre de la mascota.
+    """)
 
-        privacidad = {
-            "Campo": [
-                "nombre_dueno",
-                "telefono",
-                "correo_electronico",
-                "direccion",
-                "nombre_mascota"
-            ],
-            "Protección": [
-                "No se muestra",
-                "No se muestra",
-                "No se muestra",
-                "No se muestra",
-                "No se muestra"
-            ]
-        }
+    st.markdown("### Método de protección")
 
-        st.table(privacidad)
+    st.write("""
+    Se utiliza el algoritmo Fernet de la biblioteca
+    Cryptography de Python.
 
-        st.success(
-            "Los datos privados se conservan en la base de datos "
-            "local, pero se excluyen de la versión pública."
+    La información se convierte en texto cifrado
+    mediante una clave secreta que se almacena
+    separada de la base de datos pública.
+    """)
+
+    # Consultar tabla cifrada.
+    privados_cifrados = cargar_tabla(
+        "datos_privados_cifrados"
+    )
+
+    if not privados_cifrados.empty:
+
+        st.metric(
+            "Registros con información cifrada",
+            len(privados_cifrados)
         )
 
-    st.info(
-        "Los análisis estadísticos utilizan únicamente "
-        "las variables necesarias para estudiar los hábitos "
-        "de cuidado de mascotas."
-    )
+        st.markdown("### Ejemplo de información cifrada")
+
+        st.caption(
+            "Los siguientes valores son textos cifrados, "
+            "no contienen los datos personales en texto legible."
+        )
+
+        st.dataframe(
+            privados_cifrados[
+                ["id_dueno", "datos_cifrados"]
+            ].head(5),
+            use_container_width=True,
+            hide_index=True
+        )
+
+        st.success(
+            "La información privada está almacenada "
+            "en formato cifrado en la base pública."
+        )
+
+    else:
+
+        st.warning(
+            "No se encontraron registros cifrados."
+        )
+
+    st.info("""
+    Los análisis estadísticos utilizan las variables
+    de cuidado de mascotas, sin necesitar mostrar
+    los datos personales de los propietarios.
+    """)
 
     # ==========================================
     # DATOS UTILIZADOS
