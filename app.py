@@ -278,7 +278,7 @@ with st.expander(
 # UNIDAD 1: DATOS
 # ==========================================
 
-elif seccion == "Unidad 1. Datos":
+if seccion == "Unidad 1. Datos":
 
     st.header("Unidad 1. Obtención y estructura de los datos")
 
