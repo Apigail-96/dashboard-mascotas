@@ -25,7 +25,7 @@ st.set_page_config(
 st.title("🐾 Análisis de hábitos de cuidado de mascotas")
 st.caption("Proyecto integrador | Análisis y Exploración de Datos")
 
-DB_PATH = Path(__file__).parent / "proyecto_mascotas.db"
+DB_PATH = Path(__file__).parent / "proyecto_mascotas_publico.db"
 
 
 @st.cache_resource
