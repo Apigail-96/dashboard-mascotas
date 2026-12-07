@@ -1,4 +1,3 @@
-
 import streamlit as st
 import duckdb
 import pandas as pd
@@ -137,8 +136,77 @@ if seccion == "Inicio":
         )
         st.plotly_chart(fig, use_container_width=True)
 
+     
+    # ==========================================
+    # PRIVACIDAD Y PROTECCION DE DATOS
+    # ==========================================
+
+    st.markdown("---")
+    st.subheader("🔒 Privacidad y protección de datos")
+
+    st.markdown("""
+    Este proyecto incorpora medidas para proteger la información
+    personal de los propietarios y sus mascotas.
+
+    Para demostrar estas medidas, se creó una tabla independiente
+    llamada `datos_privados_duenos`, relacionada mediante
+    el identificador `id_dueno`.
+
+    Esta tabla contiene información ficticia como nombres,
+    teléfonos, correos electrónicos y direcciones.
+    """)
+
+    with st.expander("Consultar medidas de privacidad"):
+
+        st.write("Información protegida:")
+
+        privacidad = {
+            "Campo": [
+                "nombre_dueno",
+                "telefono",
+                "correo_electronico",
+                "direccion",
+                "nombre_mascota"
+            ],
+            "Protección": [
+                "No se muestra",
+                "No se muestra",
+                "No se muestra",
+                "No se muestra",
+                "No se muestra"
+            ]
+        }
+
+        st.table(privacidad)
+
+        st.success(
+            "Los datos privados se conservan en la base de datos "
+            "local, pero se excluyen de la versión pública."
+        )
+
+    st.info(
+        "Los análisis estadísticos utilizan únicamente "
+        "las variables necesarias para estudiar los hábitos "
+        "de cuidado de mascotas."
+    )
+
+
+    # ==========================================
+    # DATOS UTILIZADOS
+    # ==========================================
+
     st.subheader("Datos utilizados")
-    st.dataframe(limpios.head(10), use_container_width=True)
+
+    datos_visibles = limpios.drop(
+        columns=["id_dueno"],
+        errors="ignore"
+    )
+
+    st.dataframe(
+        datos_visibles.head(10),
+        use_container_width=True
+    )
+
 
 # ==========================================
 # UNIDAD 1: DATOS
@@ -694,3 +762,4 @@ st.caption(
     "Proyecto académico | Análisis y Exploración de Datos | "
     "Datos simulados"
 )
+
