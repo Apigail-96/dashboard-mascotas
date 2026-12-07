@@ -353,16 +353,33 @@ if seccion == "Inicio":
                 "Se encontró la tabla de datos privados cifrados."
             )
 
-            st.metric(
-                "Registros privados cifrados",
-                len(privados_cifrados)
-            )
+          st.metric(
+    "Registros privados cifrados",
+    len(privados_cifrados)
+)
 
-            st.info(
-                "Los valores cifrados no se descifran ni se muestran "
-                "en este dashboard. La llave de cifrado se conserva "
-                "fuera de la versión pública del proyecto."
-            )
+st.write("**Ejemplo de información cifrada:**")
+
+if "datos_cifrados" in privados_cifrados.columns:
+
+    st.dataframe(
+        privados_cifrados[
+            ["id_dueno", "datos_cifrados"]
+        ].head(5),
+        use_container_width=True,
+        hide_index=True
+    )
+
+    st.caption(
+        "Los textos que comienzan con gAAAAA son ejemplos "
+        "de valores cifrados mediante Fernet."
+    )
+
+st.info(
+    "La información original no se muestra. Para descifrarla "
+    "se necesita la llave privada, que se mantiene fuera "
+    "de la aplicación pública."
+)
 
         else:
 
