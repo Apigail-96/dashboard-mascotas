@@ -337,66 +337,50 @@ if seccion == "Inicio":
         """
     )
 
-    with st.expander("Consultar medidas de privacidad"):
+     with st.expander("Consultar medidas de privacidad"):
 
-        st.markdown("**Campos protegidos:**")
-
-        st.write("- Nombre del propietario")
-        st.write("- Teléfono")
-        st.write("- Correo electrónico")
-        st.write("- Dirección")
-        st.write("- Nombre de la mascota")
+        st.subheader("Protección de datos personales")
 
         if not privados_cifrados.empty:
 
-            st.success(
-                "Se encontró la tabla de datos privados cifrados."
+            st.metric(
+                "Registros privados cifrados",
+                len(privados_cifrados)
             )
 
-          st.metric(
-    "Registros privados cifrados",
-    len(privados_cifrados)
-)
+            st.write("**Ejemplo de información cifrada:**")
 
-st.write("**Ejemplo de información cifrada:**")
+            if "datos_cifrados" in privados_cifrados.columns:
 
-if "datos_cifrados" in privados_cifrados.columns:
+                st.dataframe(
+                    privados_cifrados[
+                        ["id_dueno", "datos_cifrados"]
+                    ].head(5),
+                    use_container_width=True,
+                    hide_index=True
+                )
 
-    st.dataframe(
-        privados_cifrados[
-            ["id_dueno", "datos_cifrados"]
-        ].head(5),
-        use_container_width=True,
-        hide_index=True
-    )
+                st.caption(
+                    "Los textos que comienzan con gAAAAA son "
+                    "ejemplos de valores cifrados mediante Fernet."
+                )
 
-    st.caption(
-        "Los textos que comienzan con gAAAAA son ejemplos "
-        "de valores cifrados mediante Fernet."
-    )
+            else:
+                st.warning(
+                    "No se encontró la columna datos_cifrados."
+                )
 
-st.info(
-    "La información original no se muestra. Para descifrarla "
-    "se necesita la llave privada, que se mantiene fuera "
-    "de la aplicación pública."
-)
+            st.info(
+                "La información original no se muestra. Para "
+                "descifrarla se necesita la llave privada, que "
+                "se mantiene fuera de la aplicación pública."
+            )
 
         else:
-
             st.warning(
-                "No se encontró la tabla datos_privados_cifrados "
-                "en la base pública."
+                "No hay registros cifrados disponibles."
             )
 
-        st.markdown(
-            """
-            **Medida aplicada:** los datos personales no se presentan
-            en las tablas ni en las gráficas del dashboard. La versión
-            pública conserva los datos necesarios para el análisis,
-            pero no incluye la tabla original con información personal
-            sin cifrar.
-            """
-        )
 
 
 # ============================================================
